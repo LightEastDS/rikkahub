@@ -12,7 +12,7 @@ internal fun Settings.withBuiltInDefaults(): Settings {
             providers.add(defaultProvider.copyProvider())
         }
     }
-    providers = providers.filter { it.name !in listOf("AiHubMix", "APIMart", "随想AI网关", "MaruCode", "STA1N API🍪", "钠API") }.map { provider ->
+    providers = providers.filter { it.name !in listOf("AiHubMix", "APIMart", "随想AI网关", "MaruCode", "STA1N API🍪", "钠API", "Sean AI", "小力孩文游AI") }.map { provider ->
         val defaultProvider = DEFAULT_PROVIDERS.find { it.id == provider.id }
         val recommendedProvider = RECOMMENDED_PROVIDERS.find { it.id == provider.id }
         when {

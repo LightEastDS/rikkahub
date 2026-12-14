@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -85,7 +86,6 @@ import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.db.entity.ConversationCheckpointEntity
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
-import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.model.withConversation
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.ui.components.message.ChatMessage
@@ -93,7 +93,6 @@ import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.ui.ErrorCardsDisplay
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.hooks.ImeLazyListAutoScroller
-import me.rerere.rikkahub.ui.pages.quickstart.QuickStartCard
 import me.rerere.rikkahub.ui.theme.ChatFontProvider
 import me.rerere.rikkahub.utils.plus
 import me.rerere.rikkahub.utils.writeClipboardText
@@ -219,6 +218,7 @@ fun ChatList(
     val currentPreviewMode by rememberUpdatedState(previewMode)
     val currentOnPreviewModeChange by rememberUpdatedState(onPreviewModeChange)
     val currentConversation by rememberUpdatedState(conversation)
+    val swipeToConversationMap by rememberUpdatedState(settings.displaySetting.swipeToConversationMap)
     val layoutDirection = LocalLayoutDirection.current
     val layoutDirectionSign = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f
     // 概览页只在露出来的时候组合，平时不占资源
@@ -233,7 +233,8 @@ fun ChatList(
                 progress = previewProgress,
                 scope = scope,
                 layoutDirection = layoutDirection,
-                canEnterPreview = { currentConversation.messageNodes.isNotEmpty() },
+                // 关掉左滑进入后，从菜单打开的对话地图仍然可以右滑返回
+                canEnterPreview = { swipeToConversationMap && currentConversation.messageNodes.isNotEmpty() },
                 isPreviewMode = { currentPreviewMode },
                 onPreviewModeChange = { currentOnPreviewModeChange(it) },
             ),
@@ -367,17 +368,22 @@ private fun ChatListNormal(
     var isRecentScroll by remember { mutableStateOf(false) }
     val conversationUpdated by rememberUpdatedState(conversation)
     val density = LocalDensity.current
-    val activity = LocalContext.current as? me.rerere.rikkahub.RouteActivity
+    val activity = LocalActivity.current as? me.rerere.rikkahub.RouteActivity
+    // 监听器只注册一次，设置和内边距要实时读：首次组合时设置可能还是 Settings.dummy()
+    val currentDisplaySetting by rememberUpdatedState(settings.displaySetting)
+    val currentInnerPadding by rememberUpdatedState(innerPadding)
 
     DisposableEffect(Unit) {
         val listener: (Boolean) -> Boolean = { isVolumeUp ->
-            if (settings.displaySetting.enableVolumeKeyScroll) {
+            val displaySetting = currentDisplaySetting
+            if (displaySetting.enableVolumeKeyScroll) {
                 // 列表视口包含标题栏和输入区遮住的部分，翻页时只按可见区域计算
+                val padding = currentInnerPadding
                 val coveredPx = with(density) {
-                    (innerPadding.calculateTopPadding() + 32.dp + innerPadding.calculateBottomPadding()).toPx()
+                    (padding.calculateTopPadding() + 32.dp + padding.calculateBottomPadding()).toPx()
                 }
                 val scrollAmount = (state.layoutInfo.viewportSize.height - coveredPx) *
-                    settings.displaySetting.volumeKeyScrollRatio
+                    displaySetting.volumeKeyScrollRatio
                 scope.launch { state.scrollBy(if (isVolumeUp) -scrollAmount else scrollAmount) }
                 true
             } else false
@@ -403,7 +409,7 @@ private fun ChatListNormal(
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
 
     // 自动跟随键盘滚动
-    ImeLazyListAutoScroller(lazyListState = state)
+    ImeLazyListAutoScroller(lazyListState = state, canScroll = scrollAnchor::allowsImeScroll)
 
     // 发送后用户消息置顶，最后一条消息把下面不够一屏的部分用空白补上
     val lastNodeMinHeight = scrollAnchor.rememberLastNodeMinHeight(
@@ -430,10 +436,6 @@ private fun ChatListNormal(
             .associateBy { it.id }
     }
     val lastMessageIndex = conversation.messageNodes.lastIndex
-    // 流式输出时会频繁重组，只在相关配置变了才重新查找模型
-    val needsSetup = remember(settings.init, settings.providers, settings.chatModelId, settings.assistants, conversation.assistantId, conversation.config) {
-        !settings.init && settings.getChatModelOf(conversation) == null
-    }
 
     val startIdx = remember(checkpoint, conversation.messageNodes.size) {
         if (checkpoint != null && conversation.messageNodes.isNotEmpty()) {
@@ -466,16 +468,12 @@ private fun ChatListNormal(
         modifier = Modifier
             .fillMaxSize(),
     ) {
-        // 自动滚动到底部；发送过消息后改为用户消息置顶，回复不再跟随
-        if (settings.displaySetting.enableAutoScroll) {
-            LaunchedEffect(state) {
-                snapshotFlow { state.layoutInfo.visibleItemsInfo }.collect { visibleItemsInfo ->
-                    // println("is bottom = ${visibleItemsInfo.isAtBottom()}, scroll = ${state.isScrollInProgress}, can_scroll = ${state.canScrollForward}, loading = $loading")
-                    if (!state.isScrollInProgress && loadingState && scrollAnchor.nodeId == null) {
-                        if (visibleItemsInfo.isAtBottom()) {
-                            state.requestScrollToItem(conversationUpdated.messageNodes.lastIndex + 10)
-                            // Log.i(TAG, "ChatList: scroll to ${conversationUpdated.messageNodes.lastIndex}")
-                        }
+        // 停在底部时跟随输出；有置顶的用户消息时回复在它下面展开，不跟随
+        LaunchedEffect(state) {
+            snapshotFlow { state.layoutInfo.visibleItemsInfo }.collect { visibleItemsInfo ->
+                if (!state.isScrollInProgress && loadingState && scrollAnchor.nodeId == null) {
+                    if (visibleItemsInfo.isAtBottom()) {
+                        state.requestScrollToItem(conversationUpdated.messageNodes.lastIndex + 10)
                     }
                 }
             }
@@ -515,6 +513,7 @@ private fun ChatListNormal(
                 ) {
                     ListSelectableItem(
                         key = node.id,
+                        modifier = if (node.id == scrollAnchor.nodeId) Modifier.chatAnchorMessage(scrollAnchor) else Modifier,
                         onSelectChange = {
                             if (!selectedItems.contains(node.id)) {
                                 selectedItems.add(node.id)
@@ -637,13 +636,6 @@ private fun ChatListNormal(
             if (loading && !lastNodeRendered) {
                 item(LoadingIndicatorKey) {
                     ChatLoadingIndicator(processingStatus = processingStatus)
-                }
-            }
-
-            // 没有可用模型就发不了消息，放在消息后面，空会话时在顶部、有消息时贴着输入框
-            if (needsSetup) {
-                item(key = "QuickStartCard") {
-                    QuickStartCard(modifier = Modifier.animateItem())
                 }
             }
 

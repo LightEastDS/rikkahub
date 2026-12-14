@@ -117,6 +117,18 @@ enum class ChatFontFamily {
     CUSTOM,
 }
 
+// 发送消息后聊天列表怎么滚
+@Serializable
+enum class ChatScrollMode {
+    // 用户消息停在顶部，回复在下方展开
+    @SerialName("pin_message")
+    PIN_MESSAGE,
+
+    // 滚到底部并跟随回复输出
+    @SerialName("follow_reply")
+    FOLLOW_REPLY,
+}
+
 @Serializable
 enum class BackgroundEffectType {
     @SerialName("blur")
@@ -145,6 +157,17 @@ enum class TokenUsageStyle {
 }
 
 @Serializable
+enum class ChainOfThoughtStyle {
+    // 卡片包裹，步骤之间用时间线串起来
+    @SerialName("card")
+    CARD,
+
+    // 无容器，步骤以图标 + 文字平铺在消息流里
+    @SerialName("text")
+    TEXT,
+}
+
+@Serializable
 data class DisplaySetting(
     val userAvatar: Avatar = Avatar.Dummy,
     val userNickname: String = "",
@@ -154,8 +177,8 @@ data class DisplaySetting(
     val showAssistantBubble: Boolean = false,
     val splitAssistantBubbleByParagraph: Boolean = false,
     val bubbleOpacity: Float = 1.0f,
-    val showModelIcon: Boolean = true,
-    val showModelName: Boolean = true,
+    val showModelIcon: Boolean = false,
+    val showModelName: Boolean = false,
     val showDateTimeInMessage: Boolean = false,
     val showTokenUsage: Boolean = true,
     val tokenUsageStyle: TokenUsageStyle = TokenUsageStyle.COMPACT,
@@ -163,6 +186,7 @@ data class DisplaySetting(
     val showFloor: Boolean = true,
     val showThinkingContent: Boolean = true,
     val autoCloseThinking: Boolean = true,
+    val chainOfThoughtStyle: ChainOfThoughtStyle = ChainOfThoughtStyle.CARD,
     val updateCheckDisabledUntilEpochMillis: Long = 0L,
     val showMessageJumper: Boolean = true,
     val messageJumperOnLeft: Boolean = false,
@@ -182,7 +206,8 @@ data class DisplaySetting(
     val pasteLongTextAsFile: Boolean = false,
     val pasteLongTextThreshold: Int = 1000,
     val sendOnEnter: Boolean = false,
-    val enableAutoScroll: Boolean = true,
+    val chatScrollMode: ChatScrollMode = ChatScrollMode.FOLLOW_REPLY,
+    val swipeToConversationMap: Boolean = true,
     val enableMarkdownRendering: Boolean = true,
     val enableLatexRendering: Boolean = true,
     val enableQuoteHighlight: Boolean = false,

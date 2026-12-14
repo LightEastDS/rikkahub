@@ -54,6 +54,7 @@ import me.rerere.ai.util.configureSessionHeaders
 import me.rerere.ai.util.encodeBase64
 import me.rerere.ai.util.json
 import me.rerere.ai.util.logRequestBody
+import me.rerere.ai.util.logResponseContent
 import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.mergeCustomHeaders
 import me.rerere.ai.util.parseErrorDetail
@@ -185,7 +186,7 @@ class ChatCompletionsAPI(
                 type: String?,
                 data: String
             ) {
-                Log.d(TAG, "onEvent: $data")
+                logResponseContent(TAG) { "onEvent: $data" }
                 try {
                     val result = decoder.accept(SseEvent(id = id, event = type, data = data))
                     sendChunks(result.chunks)
@@ -200,6 +201,9 @@ class ChatCompletionsAPI(
                 println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")
 
                 val bodyRaw = response?.body?.stringSafe()
+                if (!bodyRaw.isNullOrBlank()) {
+                    logResponseContent(TAG) { "onFailure: $bodyRaw" }
+                }
                 val exception = parseHttpError(response = response, bodyRaw = bodyRaw, fallback = t)
                 Log.i(TAG, "onFailure: $exception")
                 close(exception)

@@ -66,6 +66,7 @@ import me.rerere.ai.util.configureSessionHeaders
 import me.rerere.ai.util.encodeBase64
 import me.rerere.ai.util.json
 import me.rerere.ai.util.logRequestBody
+import me.rerere.ai.util.logResponseContent
 import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.mergeCustomHeaders
 import me.rerere.ai.util.parseErrorDetail
@@ -387,7 +388,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                 type: String?,
                 data: String
             ) {
-                Log.d(TAG, "onEvent: type=$type, data=$data")
+                logResponseContent(TAG) { "onEvent: type=$type, data=$data" }
                 try {
                     val result = decoder.accept(SseEvent(id = id, event = type, data = data))
                     sendChunks(result.chunks)
@@ -402,6 +403,9 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                 Log.e(TAG, "onFailure: ${t?.javaClass?.name} ${t?.message} / $response")
 
                 val bodyRaw = response?.body?.stringSafe()
+                if (!bodyRaw.isNullOrBlank()) {
+                    logResponseContent(TAG) { "Error response: $bodyRaw" }
+                }
                 val exception = parseHttpError(response = response, bodyRaw = bodyRaw, fallback = t)
                 Log.i(TAG, "Error response: $exception")
                 close(exception)

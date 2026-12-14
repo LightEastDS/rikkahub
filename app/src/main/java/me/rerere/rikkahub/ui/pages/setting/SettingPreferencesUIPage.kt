@@ -51,6 +51,7 @@ import me.rerere.hugeicons.stroke.Delete02
 import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.ChainOfThoughtStyle
 import me.rerere.rikkahub.data.datastore.ChatFontFamily
 import me.rerere.rikkahub.data.datastore.DisplaySetting
 import me.rerere.rikkahub.data.datastore.TokenUsageStyle
@@ -253,6 +254,23 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                         supportingContent = { Text(stringResource(R.string.setting_display_page_auto_collapse_thinking_desc)) },
                         headlineContent = { Text(stringResource(R.string.setting_display_page_auto_collapse_thinking_title)) },
                     )
+                    formItem(
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_chain_of_thought_style_title)) },
+                    ) {
+                        ConnectedChoiceButtons(
+                            options = ChainOfThoughtStyle.entries,
+                            selected = displaySetting.chainOfThoughtStyle,
+                            onSelect = { updateDisplaySetting(displaySetting.copy(chainOfThoughtStyle = it)) },
+                        ) { style, selected ->
+                            ConnectedChoiceLabel(
+                                text = when (style) {
+                                    ChainOfThoughtStyle.CARD -> stringResource(R.string.setting_display_page_chain_of_thought_style_card)
+                                    ChainOfThoughtStyle.TEXT -> stringResource(R.string.setting_display_page_chain_of_thought_style_text)
+                                },
+                                selected = selected,
+                            )
+                        }
+                    }
                     switchItem(
                         checked = displaySetting.enableMarkdownRendering,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(enableMarkdownRendering = it)) },

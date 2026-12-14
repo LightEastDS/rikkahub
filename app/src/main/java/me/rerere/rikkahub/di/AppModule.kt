@@ -5,7 +5,6 @@ import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
-import me.rerere.rikkahub.data.datastore.ChatDraftStore
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.service.BackgroundShellManager
@@ -31,10 +30,6 @@ val appModule = module {
 
     single {
         AppEventBus()
-    }
-
-    single {
-        ChatDraftStore(context = get(), json = get())
     }
 
     single {
@@ -158,7 +153,7 @@ val appModule = module {
             folderRepository = get(),
             checkpointRepository = get(),
             backgroundShellManager = get(),
-            chatDraftStore = get(),
+            draftStore = get(),
         )
     }
 

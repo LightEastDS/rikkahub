@@ -56,6 +56,7 @@ import me.rerere.ai.util.configureSessionHeaders
 import me.rerere.ai.util.encodeBase64
 import me.rerere.ai.util.json
 import me.rerere.ai.util.logRequestBody
+import me.rerere.ai.util.logResponseContent
 import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.mergeCustomHeaders
 import me.rerere.ai.util.parseErrorDetail
@@ -144,7 +145,7 @@ class ResponseAPI(
             }
 
             val bodyStr = response.body.string()
-            Log.i(TAG, "generateText: $bodyStr")
+            logResponseContent(TAG) { "generateText: $bodyStr" }
             val bodyElement = parseJsonOrThrowHttpError(bodyStr, response.code)
             val bodyJson = bodyElement as? JsonObject ?: throw bodyElement.parseErrorDetail(response.code)
             bodyJson["error"]?.let { throw it.parseErrorDetail(response.code) }
@@ -188,7 +189,7 @@ class ResponseAPI(
                 type: String?,
                 data: String
             ) {
-                Log.d(TAG, "onEvent: $id/$type $data")
+                logResponseContent(TAG) { "onEvent: $id/$type $data" }
                 try {
                     val result = decoder.accept(SseEvent(id = id, event = type, data = data))
                     sendChunks(result.chunks)
@@ -203,6 +204,9 @@ class ResponseAPI(
                 println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")
 
                 val bodyRaw = response?.body?.stringSafe()
+                if (!bodyRaw.isNullOrBlank()) {
+                    logResponseContent(TAG) { "onFailure: $bodyRaw" }
+                }
                 val exception = parseHttpError(response = response, bodyRaw = bodyRaw, fallback = t)
                 Log.i(TAG, "onFailure: $exception")
                 close(exception)
@@ -585,7 +589,6 @@ class ResponseAPI(
     }
 
     internal fun parseResponseOutput(jsonObject: JsonObject): TextGenerationResult {
-        println(jsonObject)
         val outputs = jsonObject["output"]?.jsonArray ?: error("output not found")
         val parts = arrayListOf<UIMessagePart>()
 
