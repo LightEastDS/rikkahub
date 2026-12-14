@@ -1,37 +1,85 @@
 name: Release
 
 on:
-  # 推送版本号 tag（如 3.4.0，不带 v）时触发；nightly 等非版本号 tag 不会匹配
+  # 推送版本号 tag（支持 v3.4.0.1 或 3.4.0.1 等格式）时自动构建并发布 Release
   push:
     tags:
-      - '[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+      - '[0-9]+.[0-9]+.[0-9]+*'
+  # 支持在 GitHub Actions 页面手动触发打包发布
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '发布 Tag（留空则自动使用 app/build.gradle.kts 中的 v<versionName>）'
+        required: false
+        type: string
+      draft:
+        description: '仅创建草稿 Release（不立即公开）'
+        required: false
+        default: false
+        type: boolean
+      prerelease:
+        description: '标记为预发布版本（Pre-release）'
+        required: false
+        default: false
+        type: boolean
+      release_name:
+        description: '自定义 Release 标题（留空则使用 Tag 名）'
+        required: false
+        type: string
+      release_notes:
+        description: '自定义更新日志（留空则自动生成）'
+        required: false
+        type: string
 
-env:
-  # Play 发布轨道：production / beta / alpha / internal
-  PLAY_TRACK: production
-  # draft：上传后停在 Play Console 草稿，填好更新说明后手动发布
-  PLAY_STATUS: draft
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release:
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # 创建 Release 需要写权限
+      contents: write
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      # tag 必须和 versionName 一致，避免打错 tag 发出版本号对不上的包
-      - name: Check version
+      # 校验 tag 与 app/build.gradle.kts 中的 versionName 一致，避免版本号错配
+      - name: Resolve and check version
         id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_RELEASE_NAME: ${{ inputs.release_name }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
           VERSION_NAME=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
-          if [ "$TAG" != "$VERSION_NAME" ]; then
+          if [ -z "$VERSION_NAME" ]; then
+            echo "::error::无法从 app/build.gradle.kts 读取 versionName"
+            exit 1
+          fi
+
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="${INPUT_TAG:-v${VERSION_NAME}}"
+          fi
+
+          TAG_VERSION="${TAG#v}"
+          if [ "$TAG_VERSION" != "$VERSION_NAME" ]; then
             echo "::error::tag ($TAG) 与 versionName ($VERSION_NAME) 不一致"
             exit 1
           fi
-          echo "version=$TAG" >> "$GITHUB_OUTPUT"
+
+          RELEASE_NAME="${INPUT_RELEASE_NAME:-$TAG}"
+          {
+            echo "tag=$TAG"
+            echo "version=$VERSION_NAME"
+            echo "release_name=$RELEASE_NAME"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved release: tag=$TAG, version=$VERSION_NAME, name=$RELEASE_NAME"
 
       # 与 Android Studio 自带的 JetBrains Runtime 21 保持一致
       - name: Set up JDK
@@ -40,10 +88,9 @@ jobs:
           distribution: 'jetbrains'
           java-version: '21'
         env:
-          # jetbrains 安装器通过 GitHub API 查询版本，带上 token 避免被限流
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # web 模块的 preBuild 会执行 `pnpm run build` 构建前端，必须准备好 Node + pnpm
+      # web 模块的 preBuild 会执行 pnpm run build 构建前端，提前准备好 Node + pnpm
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
@@ -56,7 +103,6 @@ jobs:
           cache: pnpm
           cache-dependency-path: web-ui/pnpm-lock.yaml
 
-      # gradle 的 buildWebUi 任务只跑 build 不跑 install，需在此提前安装依赖
       - name: Install web-ui dependencies
         working-directory: web-ui
         run: pnpm install --frozen-lockfile
@@ -67,56 +113,71 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
 
       - name: Prepare build files
+        env:
+          KEY_BASE64: ${{ secrets.KEY_BASE64 }}
+          SIGNING_CONFIG: ${{ secrets.SIGNING_CONFIG }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          # 解码base64编码的keystore文件
-          echo "${{ secrets.KEY_BASE64 }}" | base64 -d > app/app.key
+          if [ -z "$KEY_BASE64" ]; then
+            echo "::error::缺少 Secret: KEY_BASE64（Release 签名密钥库的 Base64 编码）"
+            exit 1
+          fi
+          if [ -z "$SIGNING_CONFIG" ]; then
+            echo "::error::缺少 Secret: SIGNING_CONFIG（签名配置）"
+            exit 1
+          fi
 
-          # 写入签名配置到local.properties
-          echo "${{ secrets.SIGNING_CONFIG }}" > local.properties
+          printf '%s' "$KEY_BASE64" | tr -d '\r\n' | base64 -d > app/app.key
+          if [ ! -s app/app.key ]; then
+            echo "::error::解码后的 app/app.key 为空，请检查 KEY_BASE64"
+            exit 1
+          fi
 
-          # 写入Google Services配置
-          echo '${{ secrets.GOOGLE_SERVICES_JSON }}' > app/google-services.json
+          printf '%s\n' "$SIGNING_CONFIG" > local.properties
 
-      # 两个渠道必须分开跑：splits.abi 按命令里是否含 bundle 任务决定是否拆分，
-      # 放在同一条命令里 APK 就不会按 ABI 拆分了
-      - name: Build GitHub APK
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          else
+            cat << 'EOF' > app/google-services.json
+          {"project_info":{"project_number":"123","project_id":"dummy","storage_bucket":"dummy"},"client":[{"client_info":{"mobilesdk_app_id":"1:123:android:123","android_client_info":{"package_name":"me.rerere.rikkahub.debug"}},"oauth_client":[],"api_key":[{"current_key":"dummy"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}},{"client_info":{"mobilesdk_app_id":"1:123:android:124","android_client_info":{"package_name":"me.rerere.rikkahub"}},"oauth_client":[],"api_key":[{"current_key":"dummy"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}]}
+          EOF
+          fi
+
+      - name: Build GitHub Release APKs
         run: |
           chmod +x gradlew
           ./gradlew assembleGithubRelease
 
-      - name: Build Play AAB
-        run: ./gradlew bundlePlayRelease
-
-      # 只发 arm64 APK，文件名带版本号；mapping 压缩成 zip，解压后用 retrace 还原崩溃堆栈
-      - name: Prepare release assets
+      - name: Prepare and verify release assets
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/github/release/*-arm64-v8a-release.apk "dist/rikkahub-${VERSION}-arm64-v8a.apk"
-          cp app/build/outputs/mapping/githubRelease/mapping.txt "dist/mapping-${VERSION}.txt"
-          (cd dist && zip -j "mapping-${VERSION}.zip" "mapping-${VERSION}.txt" && rm "mapping-${VERSION}.txt")
-          ls -l dist
+          cp app/build/outputs/apk/github/release/*-arm64-v8a-release.apk dist/app-arm64-v8a-release.apk
+          cp app/build/outputs/apk/github/release/*-universal-release.apk dist/app-universal-release.apk
+          cp app/build/outputs/apk/github/release/*-x86_64-release.apk dist/app-x86_64-release.apk
+          cp app/build/outputs/mapping/githubRelease/mapping.txt "dist/mapping-${TAG}.txt"
+          ls -lh dist
 
-      # 建草稿 Release，填好更新日志后在 GitHub 上手动发布
-      - name: Create draft release
+          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs dist/app-arm64-v8a-release.apk
+          else
+            keytool -printcert -jarfile dist/app-arm64-v8a-release.apk
+          fi
+
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.version.outputs.version }}
-          name: ${{ steps.version.outputs.version }}
-          draft: true
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: ${{ steps.version.outputs.release_name }}
+          draft: ${{ github.event_name == 'workflow_dispatch' && inputs.draft || false }}
+          prerelease: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
+          generate_release_notes: ${{ github.event_name != 'workflow_dispatch' || inputs.release_notes == '' }}
+          body: ${{ github.event_name == 'workflow_dispatch' && inputs.release_notes || '' }}
           files: dist/*
-
-      - name: Upload to Google Play
-        uses: r0adkll/upload-google-play@v1
-        with:
-          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          packageName: me.rerere.rikkahub
-          releaseFiles: app/build/outputs/bundle/playRelease/*.aab
-          mappingFile: app/build/outputs/mapping/playRelease/mapping.txt
-          releaseName: ${{ steps.version.outputs.version }}
-          track: ${{ env.PLAY_TRACK }}
-          status: ${{ env.PLAY_STATUS }}
