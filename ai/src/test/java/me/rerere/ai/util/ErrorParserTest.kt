@@ -1,11 +1,38 @@
 package me.rerere.ai.util
 
+import me.rerere.ai.agent.isAdmissionTimeout
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import kotlin.time.Duration.Companion.seconds
 
 class ErrorParserTest {
+    @Test
+    fun `parseHttpError preserves OpenRouter admission timeout metadata and retry after`() {
+        val body = """{"error":{"message":"Retry shortly.","code":429,"metadata":{"limit_source":"openrouter_admission_control"}}}"""
+        val response = Response.Builder()
+            .request(Request.Builder().url("https://openrouter.ai/api/v1/chat/completions").build())
+            .protocol(Protocol.HTTP_1_1)
+            .code(429)
+            .message("Too Many Requests")
+            .header("Retry-After", "7")
+            .body(body.toResponseBody("application/json".toMediaType()))
+            .build()
+
+        val error = parseHttpError(response, body) as HttpException
+        assertEquals(429, error.statusCode)
+        assertEquals(7.seconds, error.retryAfter)
+        assertEquals("openrouter_admission_control", error.limitSource)
+        assertTrue(error.isAdmissionTimeout())
+        assertTrue(error.message.orEmpty().contains("Retry shortly."))
+    }
+
     @Test
     fun `parseErrorBody handles OpenResty 504 HTML without throwing JsonDecodingException`() {
         // Exact HTML structure where offset 9 is `<head>` after `<html>\r\n`

@@ -12,7 +12,6 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonArrayBuilder
 import kotlinx.serialization.json.JsonElement
@@ -315,7 +314,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
 
         val response = client.newCall(request).await()
         if (!response.isSuccessful) {
-            throw parseHttpError(response, response.body?.string())
+            throw parseHttpError(response, response.body.string())
         }
 
         val bodyStr = response.body?.string() ?: ""
@@ -402,12 +401,12 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                 t?.printStackTrace()
                 Log.e(TAG, "onFailure: ${t?.javaClass?.name} ${t?.message} / $response")
 
-                val bodyRaw = response?.body?.stringSafe()
+                val bodyRaw = runCatching { response?.body?.stringSafe() }.getOrNull()
                 if (!bodyRaw.isNullOrBlank()) {
                     logResponseContent(TAG) { "Error response: $bodyRaw" }
                 }
                 val exception = parseHttpError(response = response, bodyRaw = bodyRaw, fallback = t)
-                Log.i(TAG, "Error response: $exception")
+                logResponseContent(TAG) { "onFailure: $exception" }
                 close(exception)
             }
 

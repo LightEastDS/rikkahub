@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonArrayBuilder
 import kotlinx.serialization.json.JsonNull
@@ -203,12 +202,12 @@ class ResponseAPI(
                 t?.printStackTrace()
                 println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")
 
-                val bodyRaw = response?.body?.stringSafe()
+                val bodyRaw = runCatching { response?.body?.stringSafe() }.getOrNull()
                 if (!bodyRaw.isNullOrBlank()) {
                     logResponseContent(TAG) { "onFailure: $bodyRaw" }
                 }
                 val exception = parseHttpError(response = response, bodyRaw = bodyRaw, fallback = t)
-                Log.i(TAG, "onFailure: $exception")
+                logResponseContent(TAG) { "onFailure: $exception" }
                 close(exception)
             }
 
